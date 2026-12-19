@@ -6,6 +6,7 @@
                          [--cpus 2] [--pids 1024] [--tmp-size 1g] [--writable-root]
                          [--image IMG] [--allow-runc]
   sandboxctl verify TASK [--json] [--allow-runc]
+  sandboxctl activate TASK              # make TASK the default for the MCP server
   sandboxctl shell TASK                 # interactive shell as the agent user (for humans)
   sandboxctl list
   sandboxctl destroy TASK [--keep-volume]
@@ -94,6 +95,17 @@ def cmd_verify(a: argparse.Namespace) -> None:
     sys.exit(0 if all(f.ok for f in findings) else 1)
 
 
+ACTIVE_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "proving-grounds/active-sandbox"
+
+
+def cmd_activate(a: argparse.Namespace) -> None:
+    name = policy.container_name(a.task)
+    policy.docker_inspect(name)  # must exist
+    ACTIVE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ACTIVE_FILE.write_text(name + "\n")
+    print(f"active sandbox: {name} ({ACTIVE_FILE})")
+
+
 def cmd_shell(a: argparse.Namespace) -> None:
     name = policy.container_name(a.task)
     os.execvp("docker", ["docker", "exec", "-it", "--user", policy.AGENT_USER, name, "bash", "-l"])
@@ -139,6 +151,10 @@ def main() -> None:
     v.add_argument("--json", action="store_true")
     v.add_argument("--allow-runc", action="store_true")
     v.set_defaults(fn=cmd_verify)
+
+    ac = sub.add_parser("activate", help="set the sandbox the MCP server binds to by default")
+    ac.add_argument("task")
+    ac.set_defaults(fn=cmd_activate)
 
     s = sub.add_parser("shell", help="interactive shell inside a sandbox (as the agent user)")
     s.add_argument("task")
