@@ -71,10 +71,8 @@ if [[ $INSTALL_GVISOR -eq 1 ]]; then
   fi
   log "$(/usr/local/bin/runsc --version | head -1)"
 
-  # --oci-seccomp makes gVisor enforce Docker's seccomp profile on the sandboxed
-  # program too (off by default in runsc). It blocks, e.g., creating user namespaces.
-  if ! grep -q -- '--oci-seccomp' /etc/docker/daemon.json 2>/dev/null; then
-    log "registering runsc (with --oci-seccomp) in /etc/docker/daemon.json"
+  if ! docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'; then
+    log "registering runsc in /etc/docker/daemon.json"
     mkdir -p /etc/docker
     python3 - <<'PY'
 import json, os
@@ -83,10 +81,7 @@ cfg = {}
 if os.path.exists(path):
     with open(path) as f:
         cfg = json.load(f)
-cfg.setdefault("runtimes", {})["runsc"] = {
-    "path": "/usr/local/bin/runsc",
-    "runtimeArgs": ["--oci-seccomp"],
-}
+cfg.setdefault("runtimes", {})["runsc"] = {"path": "/usr/local/bin/runsc"}
 with open(path, "w") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")
