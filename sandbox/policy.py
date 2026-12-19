@@ -31,7 +31,7 @@ class SandboxSpec:
     network: str = "none"  # "none" or "egress"
     memory: str = "4g"
     cpus: str = "2"
-    pids: int = 1024
+    pids: int = 4096
     tmp_size: str = "1g"
     read_only_root: bool = True
     env: dict[str, str] = field(default_factory=dict)

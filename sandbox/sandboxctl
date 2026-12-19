@@ -3,7 +3,7 @@
 
   sandboxctl build [--tag TAG]
   sandboxctl create TASK [--network none|egress] [--runtime runsc|runc] [--memory 4g]
-                         [--cpus 2] [--pids 1024] [--tmp-size 1g] [--writable-root]
+                         [--cpus 2] [--pids 4096] [--tmp-size 1g] [--writable-root]
                          [--image IMG] [--allow-runc]
   sandboxctl verify TASK [--json] [--allow-runc]
   sandboxctl activate TASK              # make TASK the default for the MCP server
@@ -141,7 +141,8 @@ def main() -> None:
     c.add_argument("--network", default="none", choices=["none", "egress"])
     c.add_argument("--memory", default="4g")
     c.add_argument("--cpus", default="2")
-    c.add_argument("--pids", type=int, default=1024)
+    c.add_argument("--pids", type=int, default=4096,
+                   help="host-side cap on tasks; under gVisor the Sentry's own threads count too")
     c.add_argument("--tmp-size", default="1g")
     c.add_argument("--writable-root", action="store_true", help="do not mount the root filesystem read-only")
     c.set_defaults(fn=cmd_create)
