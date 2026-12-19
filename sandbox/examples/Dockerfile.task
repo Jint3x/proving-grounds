@@ -1,0 +1,35 @@
+# Example task image: give the agent a heavier toolchain without giving it root or network.
+#
+# Install everything a task needs here, at build time, as root and with network. The agent
+# then works offline as uid 1000, and every run starts from the same bytes (reproducible).
+#
+#   docker build -f sandbox/examples/Dockerfile.task -t proving-grounds/task-example sandbox/examples
+#   sandbox/sandboxctl create t1 --image proving-grounds/task-example
+#
+# Behind a TLS-intercepting proxy (e.g. a cloud workspace), pass its CA as a build secret;
+# it is mounted only during the RUN and never stored in the image:
+#   docker build --network host --build-arg HTTPS_PROXY --build-arg HTTP_PROXY \
+#     --secret id=ca,src=/path/to/proxy-ca.crt -f ... -t ... sandbox/examples
+FROM proving-grounds/sandbox:latest
+
+USER root
+
+# System packages: Node.js + npm, and a Rust toolchain.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nodejs npm rustc cargo \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# A Python 3.13 interpreter and a data-science venv managed by uv, readable by the agent.
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi \
+ && uv python install 3.13 \
+ && uv venv --python 3.13 /opt/venv \
+ && VIRTUAL_ENV=/opt/venv uv pip install --no-cache numpy pandas pytest
+
+# Strip setuid bits again: new packages may have brought some.
+RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
+
+ENV PATH=/opt/venv/bin:$PATH
+USER agent
+WORKDIR /home/agent/workspace
