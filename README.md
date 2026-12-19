@@ -2,6 +2,10 @@
 
 Reusable tooling for learning to build LLM and agent evals by doing.
 
+- **Where things stand:** [docs/status-and-next-steps.md](docs/status-and-next-steps.md)
+- **Learning plan** (Labs 0-8): [claude.ai artifact](https://claude.ai/artifact/46YBvQETieFavVgJPP7rVF)
+- **Glossary of 100 eval terms:** [docs/glossary-top-100-terms.md](docs/glossary-top-100-terms.md)
+
 The core idea: the **agent under test runs outside the box**, and its only way to
 touch anything is a single `bash` tool that executes inside a hardened, throwaway
 container. Graders and humans can then inspect the container after the run.
@@ -28,7 +32,7 @@ container. Graders and humans can then inspect the container after the run.
 | [`mcp/sandbox-bash/`](mcp/sandbox-bash/) | MCP server exposing one `bash` tool bound to one container |
 | [`agents/`](agents/) | Claude Code subagent definitions (e.g. an agent whose only tool is the sandbox bash) |
 | [`tests/`](tests/) | Hardening checks, escape attempts, MCP end-to-end test |
-| [`docs/`](docs/) | [Step-by-step walkthrough](docs/walkthrough.md) of how it was built, and the [container escape study guide](docs/container-escape-study.md) |
+| [`docs/`](docs/) | [Status and next steps](docs/status-and-next-steps.md), [step-by-step walkthrough](docs/walkthrough.md), [container escape study guide](docs/container-escape-study.md), [glossary](docs/glossary-top-100-terms.md) |
 
 ## Quick start
 
