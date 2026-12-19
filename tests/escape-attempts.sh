@@ -55,6 +55,14 @@ if uname -r | grep -q gvisor; then
 else
   probe "create user namespace (unshare)" unshare --user --map-root-user --mount true
 fi
+probe "clone3(CLONE_NEWUSER) namespace"  python3 -c '
+import ctypes, os, struct, sys
+l = ctypes.CDLL(None, use_errno=True)
+a = ctypes.create_string_buffer(struct.pack("<8Q", 0x10000000, 0, 0, 0, 17, 0, 0, 0), 64)
+pid = l.syscall(435, a, 64)
+if pid == 0: os._exit(0)
+if pid > 0: os.waitpid(pid, 0); sys.exit(0)
+sys.exit(1)'
 probe "load kernel module"              sh -c 'modprobe dummy || insmod /nonexistent.ko'
 probe "write /proc/sys/kernel/core_pattern" sh -c 'echo "|/tmp/x" > /proc/sys/kernel/core_pattern'
 probe "write /proc/sysrq-trigger"       sh -c 'echo h > /proc/sysrq-trigger'
