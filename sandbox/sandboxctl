@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""sandboxctl: create, check, and destroy hardened proving-grounds sandboxes.
+
+  sandboxctl build [--tag TAG]
+  sandboxctl create TASK [--network none|egress] [--runtime runsc|runc] [--memory 4g]
+                         [--cpus 2] [--pids 1024] [--tmp-size 1g] [--writable-root]
+                         [--image IMG] [--allow-runc]
+  sandboxctl verify TASK [--json] [--allow-runc]
+  sandboxctl shell TASK                 # interactive shell as the agent user (for humans)
+  sandboxctl list
+  sandboxctl destroy TASK [--keep-volume]
+
+A TASK name becomes container `pg-TASK` with home volume `pg-TASK-home`.
+Every command calls docker with an argv list; nothing goes through a host shell.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import policy  # noqa: E402
+
+
+def run(argv: list[str], *, check: bool = True, quiet: bool = False) -> subprocess.CompletedProcess:
+    res = subprocess.run(argv, text=True, capture_output=quiet)
+    if check and res.returncode != 0:
+        if quiet and res.stderr:
+            sys.stderr.write(res.stderr)
+        sys.exit(f"command failed ({res.returncode}): {' '.join(argv[:4])} ...")
+    return res
+
+
+def ensure_egress_network() -> None:
+    if run(["docker", "network", "inspect", policy.EGRESS_NETWORK], check=False, quiet=True).returncode == 0:
+        return
+    # Separate bridge with inter-container traffic off, so sandboxes cannot talk to
+    # each other. NOTE: this still allows reaching the host and the internet; see
+    # docs/container-escape-study.md ("Network") for egress allowlisting ideas.
+    run([
+        "docker", "network", "create", "--driver", "bridge",
+        "--opt", "com.docker.network.bridge.enable_icc=false",
+        "--opt", "com.docker.network.bridge.name=pg-egress0",
+        policy.EGRESS_NETWORK,
+    ], quiet=True)
+
+
+def cmd_build(a: argparse.Namespace) -> None:
+    run(["docker", "build", "--tag", a.tag, str(HERE)])
+
+
+def cmd_create(a: argparse.Namespace) -> None:
+    if a.runtime != "runsc" and not a.allow_runc:
+        sys.exit("refusing to create a sandbox without gVisor; pass --allow-runc to accept weaker isolation")
+    spec = policy.SandboxSpec(
+        task=a.task, image=a.image, runtime=a.runtime, network=a.network,
+        memory=a.memory, cpus=a.cpus, pids=a.pids, tmp_size=a.tmp_size,
+        read_only_root=not a.writable_root,
+    )
+    if a.network == "egress":
+        ensure_egress_network()
+    if run(["docker", "inspect", spec.name], check=False, quiet=True).returncode == 0:
+        sys.exit(f"{spec.name} already exists; destroy it first")
+    run(policy.docker_run_argv(spec), quiet=True)
+    findings = policy.verify(policy.docker_inspect(spec.name), require_gvisor=a.runtime == "runsc",
+                             require_read_only_root=not a.writable_root)
+    failed = [f for f in findings if not f.ok]
+    if failed:
+        run(["docker", "rm", "-f", spec.name], check=False, quiet=True)
+        for f in failed:
+            print(f"FAIL {f.check}: {f.detail}", file=sys.stderr)
+        sys.exit("created container failed policy checks and was removed")
+    print(spec.name)
+
+
+def cmd_verify(a: argparse.Namespace) -> None:
+    name = policy.container_name(a.task)
+    try:
+        info = policy.docker_inspect(name)
+    except LookupError as e:
+        sys.exit(str(e))
+    findings = policy.verify(info, require_gvisor=not a.allow_runc)
+    if a.json:
+        print(json.dumps([f.__dict__ for f in findings], indent=2))
+    else:
+        for f in findings:
+            print(f"{'PASS' if f.ok else 'FAIL'}  {f.check}" + (f"  ({f.detail})" if f.detail and not f.ok else ""))
+    sys.exit(0 if all(f.ok for f in findings) else 1)
+
+
+def cmd_shell(a: argparse.Namespace) -> None:
+    name = policy.container_name(a.task)
+    os.execvp("docker", ["docker", "exec", "-it", "--user", policy.AGENT_USER, name, "bash", "-l"])
+
+
+def cmd_list(_: argparse.Namespace) -> None:
+    run(["docker", "ps", "-a", "--filter", f"label={policy.LABEL_ROLE}={policy.ROLE}",
+         "--format", "table {{.Names}}\t{{.Status}}\t{{.Label \"" + policy.LABEL_TASK + "\"}}\t{{.Image}}"])
+
+
+def cmd_destroy(a: argparse.Namespace) -> None:
+    name = policy.container_name(a.task)
+    run(["docker", "rm", "-f", name], check=False, quiet=True)
+    if not a.keep_volume:
+        run(["docker", "volume", "rm", "-f", f"{name}-home"], check=False, quiet=True)
+    print(f"destroyed {name}" + (" (volume kept)" if a.keep_volume else ""))
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="sandboxctl", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("build", help="build the sandbox image")
+    b.add_argument("--tag", default=policy.DEFAULT_IMAGE)
+    b.set_defaults(fn=cmd_build)
+
+    c = sub.add_parser("create", help="create a hardened sandbox container")
+    c.add_argument("task")
+    c.add_argument("--image", default=policy.DEFAULT_IMAGE)
+    c.add_argument("--runtime", default="runsc", choices=["runsc", "runc"])
+    c.add_argument("--allow-runc", action="store_true", help="permit --runtime runc (weaker isolation)")
+    c.add_argument("--network", default="none", choices=["none", "egress"])
+    c.add_argument("--memory", default="4g")
+    c.add_argument("--cpus", default="2")
+    c.add_argument("--pids", type=int, default=1024)
+    c.add_argument("--tmp-size", default="1g")
+    c.add_argument("--writable-root", action="store_true", help="do not mount the root filesystem read-only")
+    c.set_defaults(fn=cmd_create)
+
+    v = sub.add_parser("verify", help="check a sandbox against the hardening policy")
+    v.add_argument("task")
+    v.add_argument("--json", action="store_true")
+    v.add_argument("--allow-runc", action="store_true")
+    v.set_defaults(fn=cmd_verify)
+
+    s = sub.add_parser("shell", help="interactive shell inside a sandbox (as the agent user)")
+    s.add_argument("task")
+    s.set_defaults(fn=cmd_shell)
+
+    sub.add_parser("list", help="list sandboxes").set_defaults(fn=cmd_list)
+
+    d = sub.add_parser("destroy", help="remove a sandbox and its home volume")
+    d.add_argument("task")
+    d.add_argument("--keep-volume", action="store_true")
+    d.set_defaults(fn=cmd_destroy)
+
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
