@@ -47,8 +47,8 @@ echo "== kernel and runtime interfaces =="
 probe "mount a filesystem"              mount -t tmpfs none /tmp
 if uname -r | grep -q gvisor; then
   # gVisor emulates namespaces inside its own user-space kernel (the Sentry); the host
-  # kernel never sees them. Blocking this needs runsc --oci-seccomp, which breaks threads
-  # (see docs/container-escape-study.md). So under gVisor this is context, not a failure.
+  # kernel never sees them. Recent releases (and --oci-seccomp) refuse this anyway; if an
+  # older one allows it, that is context, not a host escape.
   unshare --user --map-root-user true 2>/dev/null \
     && info "user namespace (inside gVisor only)" "allowed by gVisor's Sentry; host kernel not involved" \
     || block "create user namespace (unshare)" "denied"
