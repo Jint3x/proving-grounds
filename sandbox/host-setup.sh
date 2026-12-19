@@ -8,10 +8,13 @@
 # kernel bugs and container-runtime bugs no longer lead straight to the host. It needs
 # no /dev/kvm (the default "systrap" platform works inside VMs like Firecracker).
 #
-# Usage: sudo sandbox/host-setup.sh [--gvisor-release 20260817.0] [--no-gvisor]
+# Usage: sudo sandbox/host-setup.sh [--gvisor-release 20261214.0] [--no-gvisor]
 set -euo pipefail
 
-GVISOR_RELEASE="${GVISOR_RELEASE:-20260817.0}"
+# 20261214.0 is later than 20261130.0, which fixed the four-bug systrap/DirectFS escape
+# chain in 20261019.0-20261109.0 (The Hacker News, 2026-12-09). Keep this current: gVisor
+# does not backport sandbox-boundary fixes to older release dates.
+GVISOR_RELEASE="${GVISOR_RELEASE:-20261214.0}"
 INSTALL_GVISOR=1
 
 while [[ $# -gt 0 ]]; do
@@ -63,16 +66,24 @@ if [[ $INSTALL_GVISOR -eq 1 ]]; then
     trap 'rm -rf "$tmp"' EXIT
     base="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/${arch}"
     log "downloading gVisor ${GVISOR_RELEASE} (${arch})"
-    for f in runsc runsc.sha512 containerd-shim-runsc-v1 containerd-shim-runsc-v1.sha512; do
-      curl -fsSL -o "$tmp/$f" "$base/$f"
-    done
-    (cd "$tmp" && sha512sum -c runsc.sha512 containerd-shim-runsc-v1.sha512)
-    install -m 0755 "$tmp/runsc" "$tmp/containerd-shim-runsc-v1" /usr/local/bin/
+    # Releases since late 2026 ship one bundle: runsc, the containerd shim, and sidecar
+    # binaries in gvisor-bin/. Install ALL of it; a mixed bundle can keep fixed bugs alive.
+    curl -fsSL -o "$tmp/gvisor.tar.bz2" "$base/gvisor.tar.bz2"
+    curl -fsSL -o "$tmp/gvisor.tar.bz2.sha512" "$base/gvisor.tar.bz2.sha512"
+    (cd "$tmp" && sha512sum -c gvisor.tar.bz2.sha512)
+    mkdir -p "$tmp/x" && tar -xjf "$tmp/gvisor.tar.bz2" -C "$tmp/x"
+    install -m 0755 "$tmp/x/runsc" "$tmp/x/containerd-shim-runsc-v1" /usr/local/bin/
+    rm -rf /usr/local/bin/gvisor-bin && cp -a "$tmp/x/gvisor-bin" /usr/local/bin/gvisor-bin
+    chmod -R a+rX,go-w /usr/local/bin/gvisor-bin
   fi
   log "$(/usr/local/bin/runsc --version | head -1)"
 
-  if ! docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'; then
-    log "registering runsc in /etc/docker/daemon.json"
+  # --oci-seccomp makes gVisor also enforce Docker's seccomp profile on the sandboxed
+  # program (defense in depth; off by default in runsc). Release 20260817.0 broke thread
+  # creation with it (blocked calls got EPERM instead of the profile's ENOSYS for clone3);
+  # 20261214.0 is fine. The smoke test below checks threads so a regression fails loudly.
+  if ! grep -q -- '--oci-seccomp' /etc/docker/daemon.json 2>/dev/null; then
+    log "registering runsc (with --oci-seccomp) in /etc/docker/daemon.json"
     mkdir -p /etc/docker
     python3 - <<'PY'
 import json, os
@@ -81,7 +92,10 @@ cfg = {}
 if os.path.exists(path):
     with open(path) as f:
         cfg = json.load(f)
-cfg.setdefault("runtimes", {})["runsc"] = {"path": "/usr/local/bin/runsc"}
+cfg.setdefault("runtimes", {})["runsc"] = {
+    "path": "/usr/local/bin/runsc",
+    "runtimeArgs": ["--oci-seccomp"],
+}
 with open(path, "w") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")
@@ -90,8 +104,11 @@ PY
   fi
 
   log "smoke test: docker run --runtime=runsc"
-  docker run --rm --runtime=runsc --network none busybox:stable dmesg | head -1 \
+  docker run --rm --runtime=runsc --network none busybox:stable uname -r | grep -q gvisor \
     || { echo "gVisor smoke test failed" >&2; exit 1; }
+  docker run --rm --runtime=runsc --network none python:3-alpine \
+    python3 -c 'import threading; t = threading.Thread(target=print, args=("threads ok",)); t.start(); t.join()' \
+    | grep -q "threads ok" || { echo "threads fail under runsc --oci-seccomp; try another gVisor release" >&2; exit 1; }
 fi
 
 log "ready. runtimes: $(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}')"
