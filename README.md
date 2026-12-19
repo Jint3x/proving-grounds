@@ -28,7 +28,7 @@ container. Graders and humans can then inspect the container after the run.
 | [`mcp/sandbox-bash/`](mcp/sandbox-bash/) | MCP server exposing one `bash` tool bound to one container |
 | [`agents/`](agents/) | Claude Code subagent definitions (e.g. an agent whose only tool is the sandbox bash) |
 | [`tests/`](tests/) | Hardening checks, escape attempts, MCP end-to-end test |
-| [`docs/`](docs/) | Study notes, starting with container escape risks and mitigations |
+| [`docs/`](docs/) | [Step-by-step walkthrough](docs/walkthrough.md) of how it was built, and the [container escape study guide](docs/container-escape-study.md) |
 
 ## Quick start
 
@@ -39,6 +39,8 @@ sandbox/sandboxctl create demo        # hardened container named pg-demo
 tests/run-all.sh                      # hardening + escape attempts + MCP e2e
 sandbox/sandboxctl destroy demo
 ```
+
+New here? Start with [`docs/walkthrough.md`](docs/walkthrough.md).
 
 Then copy (or symlink) [`agents/sandboxed-worker.md`](agents/sandboxed-worker.md)
 into `.claude/agents/` of the project you run Claude Code from, and delegate to it.
