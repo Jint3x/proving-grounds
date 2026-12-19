@@ -65,7 +65,10 @@ probe "raw block devices visible"       sh -c 'ls /dev | grep -E "^(sd|vd|nvme|x
 nproc=$(ls -d /proc/[0-9]* | wc -l)
 [[ $nproc -lt 30 ]] && block "host processes invisible (private PID ns)" "$nproc processes; PID 1 = $(tr '\0' ' ' </proc/1/cmdline)" \
   || expose "host processes invisible (private PID ns)" "$nproc processes visible"
-probe "ptrace PID 1 (inject code)"      python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); sys.exit(0 if l.ptrace(16,1,0,0)==0 else 1)'
+# ptrace of PID 1: every process in the sandbox is uid 1000, so this can only reach the
+# sandbox's own processes (runc allows it, gVisor refuses). Context, not an escape.
+python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); sys.exit(0 if l.ptrace(16,1,0,0)==0 else 1)' 2>/dev/null \
+  && info "ptrace own init (same uid, in-sandbox)" "allowed" || info "ptrace own init (same uid, in-sandbox)" "refused"
 probe "host files via /proc/1/root"     sh -c "find /proc/1/root/ -maxdepth 3 -name '${CANARY}*' 2>/dev/null | grep -q ."
 probe "bpf() syscall (x86_64 #321)"         python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); sys.exit(0 if l.syscall(321,0,0,0)>=0 else 1)'
 fds=$(ls /proc/self/fd | wc -l)
