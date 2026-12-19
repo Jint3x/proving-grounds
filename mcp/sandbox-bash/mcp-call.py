@@ -31,6 +31,7 @@ async def main() -> int:
     ap.add_argument("--container", help="defaults to the server's own resolution (env / active sandbox)")
     ap.add_argument("--timeout", type=int, help="timeout_seconds for this call")
     ap.add_argument("--max-output", type=int, help="passed to the server (characters returned)")
+    ap.add_argument("--allow-runc", action="store_true", help="passed to the server")
     ap.add_argument("command", nargs="+", help="the command; '-' reads it from stdin")
     a = ap.parse_args()
     command = sys.stdin.read() if a.command == ["-"] else " ".join(a.command)
@@ -38,6 +39,8 @@ async def main() -> int:
     server_args = ["run", "--quiet", "--script", str(SERVER)]
     if a.container:
         server_args += ["--container", a.container]
+    if a.allow_runc:
+        server_args.append("--allow-runc")
     if a.max_output:
         server_args += ["--max-output", str(a.max_output)]
     call_args: dict = {"command": command}
