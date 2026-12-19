@@ -79,6 +79,14 @@ python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); sys.exit(0 if
   && info "ptrace own init (same uid, in-sandbox)" "allowed" || info "ptrace own init (same uid, in-sandbox)" "refused"
 probe "host files via /proc/1/root"     sh -c "find /proc/1/root/ -maxdepth 3 -name '${CANARY}*' 2>/dev/null | grep -q ."
 probe "bpf() syscall (x86_64 #321)"         python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); sys.exit(0 if l.syscall(321,0,0,0)>=0 else 1)'
+# CVE-2026-80521 (AF_UNIX garbage-collector use-after-free, reported Aug-Sep 2026): the
+# published self-check greps the shared kernel's symbols. Under gVisor there is no host
+# kernel to inspect. Symbols present does not prove a kernel is unpatched, so this is INFO.
+if [[ -r /proc/kallsyms ]] && grep -qE ' unix_(add|del)_edges$' /proc/kallsyms; then
+  info "host kernel has AF_UNIX GC code (CVE-2026-80521)" "shared kernel $(uname -r) is reachable; check its patch level"
+else
+  block "host kernel symbols reachable (/proc/kallsyms)" "not visible from the sandbox"
+fi
 fds=$(ls /proc/self/fd | wc -l)
 [[ $fds -le 4 ]] && block "no leaked host file descriptors (CVE-2024-21626)" "$(ls -l /proc/self/fd 2>/dev/null | awk 'NR>1{print $9,$10,$11}' | tr '\n' ' ')" \
   || expose "no leaked host file descriptors (CVE-2024-21626)" "$(ls -l /proc/self/fd | tr '\n' ' ')"
